@@ -23,7 +23,7 @@ Si un jeu tourne en administrateur, lance aussi Camra Software en administrateur
 
 L'exe est autonome (lié en statique) : aucune DLL à fournir.
 
-**Sous Windows** (MinGW-w64) :
+**Sous Windows** (MinGW-w64) : double-clique sur `BUILD.bat`. S'il manque g++ ou git, il les installe tout seul avec winget (quelques minutes la première fois). Pour le faire à la main :
 ```
 winget install BrechtSanders.WinLibs.POSIX.UCRT
 winget install Git.Git
