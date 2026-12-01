@@ -2,6 +2,8 @@
 
 Logiciel de macros pour Windows : répète n'importe quelle touche du clavier, bouton de souris ou cran de molette, jusqu'à **1000 fois par seconde**, déclenché par la touche de ton choix. Interface façon macOS 27 (Liquid Glass).
 
+**Télécharger** : **[Camra-Software-Setup.exe](https://github.com/camraa/macro/releases/latest/download/Camra-Software-Setup.exe)** · **[Camra-Software.exe](https://github.com/camraa/macro/releases/latest/download/Camra-Software.exe)** (installateur, ou l'exe seul, sans installation).
+
 ## Fonctions
 
 - **Déclencheur** : n'importe quelle touche, clic (gauche, droit, molette, souris 4/5) ou cran de molette. Option pour que le jeu ne reçoive pas la touche déclencheur.
