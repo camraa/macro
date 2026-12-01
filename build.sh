@@ -8,10 +8,11 @@
 set -e
 cd "$(dirname "$0")"
 IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
+CAMRA_UI_REV=307e7c29b91c48412bdb69d30a2f2c347c68be92   # code commun (camraa/camra-ui)
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
-FLAGS="-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc"
-LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32"
+FLAGS="-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Ithird_party/camra-ui -Isrc"
+LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32 -lwinhttp"
 
 # Dear ImGui, version figée
 if [ ! -f third_party/imgui/imgui.h ]; then
@@ -20,6 +21,16 @@ if [ ! -f third_party/imgui/imgui.h ]; then
   git -C third_party/imgui init -q
   git -C third_party/imgui fetch -q --depth 1 https://github.com/ocornut/imgui.git $IMGUI_REV
   git -C third_party/imgui checkout -q FETCH_HEAD
+fi
+
+# Code commun (camraa/camra-ui : interface, mises à jour), version figée
+if [ "$(cat third_party/camra-ui/.rev 2>/dev/null)" != "$CAMRA_UI_REV" ]; then
+  echo "== Téléchargement de camra-ui ($CAMRA_UI_REV)"
+  rm -rf third_party/camra-ui && mkdir -p third_party/camra-ui
+  git -C third_party/camra-ui init -q
+  git -C third_party/camra-ui fetch -q --depth 1 https://github.com/camraa/camra-ui.git $CAMRA_UI_REV
+  git -C third_party/camra-ui checkout -q FETCH_HEAD
+  echo "$CAMRA_UI_REV" > third_party/camra-ui/.rev
 fi
 
 mkdir -p out obj

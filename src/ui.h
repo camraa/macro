@@ -337,7 +337,8 @@ static void DrawUI() {
     ImGui::Dummy(ImVec2(0, titleH));
     SectionTitle("Mes macros");
     float btnH = 32 * S_;
-    ImGui::BeginChild("##listInner", ImVec2(0, -(btnH * 2 + 34 * S_)), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    bool update = camra::Updates().Available();   // nouvelle version publiée dans les Releases
+    ImGui::BeginChild("##listInner", ImVec2(0, -(btnH * (update ? 3 : 2) + (update ? 42 : 34) * S_)), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     for (int i = 0; i < (int)g_edit.macros.size(); i++) {
         MacroCfg& m = g_edit.macros[i];
         ImGui::PushID(i);
@@ -366,6 +367,12 @@ static void DrawUI() {
     }
     ImGui::EndChild();
     float bw = ImGui::GetContentRegionAvail().x;
+    if (update) {
+        std::string label = "Version " + camra::Updates().Latest() + " disponible";
+        if (mac::Pill(label.c_str(), ImVec4(0.188f, 0.820f, 0.345f, 1.0f), ImVec2(bw, btnH))) camra::Updates().OpenPage();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ouvrir la page de téléchargement (tu as la %s)", camra::Updates().Current().c_str());
+        ImGui::Dummy(ImVec2(0, 2 * S_));
+    }
     if (ColoredButton("+  Nouvelle macro", C_ACCENT, ImVec2(bw, btnH))) NewMacro();
     bool hasSel = g_sel >= 0 && g_sel < (int)g_edit.macros.size();
     ImGui::BeginDisabled(!hasSel || (int)g_edit.macros.size() >= MAX_MACROS);

@@ -10,6 +10,8 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 set IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
+rem code commun (camraa/camra-ui)
+set CAMRA_UI_REV=307e7c29b91c48412bdb69d30a2f2c347c68be92
 rem ---- compilateur g++ (MinGW-w64) : installe automatiquement s'il manque
 where g++ >nul 2>nul && goto :havegcc
 call :findgcc
@@ -30,9 +32,9 @@ if not exist "%ProgramFiles%\Git\cmd\git.exe" (
 if not exist "%ProgramFiles%\Git\cmd\git.exe" (echo [ERREUR] git introuvable. Ferme cette fenetre et relance BUILD.bat. & goto :fin)
 set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
 :havegit
-set FLAGS=-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc
+set FLAGS=-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Ithird_party/camra-ui -Isrc
 set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
-set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32
+set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32 -lwinhttp
 
 if not exist third_party\imgui\imgui.h (
   echo == Telechargement de Dear ImGui
@@ -40,6 +42,17 @@ if not exist third_party\imgui\imgui.h (
   git -C third_party\imgui init -q || goto :err
   git -C third_party\imgui fetch -q --depth 1 https://github.com/ocornut/imgui.git %IMGUI_REV% || goto :err
   git -C third_party\imgui checkout -q FETCH_HEAD || goto :err
+)
+set "CUR_UI="
+if exist third_party\camra-ui\.rev set /p CUR_UI=<third_party\camra-ui\.rev
+if not "%CUR_UI%"=="%CAMRA_UI_REV%" (
+  echo == Telechargement de camra-ui ^(code commun^)
+  if exist third_party\camra-ui rmdir /s /q third_party\camra-ui
+  mkdir third_party\camra-ui 2>nul
+  git -C third_party\camra-ui init -q || goto :err
+  git -C third_party\camra-ui fetch -q --depth 1 https://github.com/camraa/camra-ui.git %CAMRA_UI_REV% || goto :err
+  git -C third_party\camra-ui checkout -q FETCH_HEAD || goto :err
+  >third_party\camra-ui\.rev echo %CAMRA_UI_REV%
 )
 if not exist out mkdir out
 if not exist obj mkdir obj
