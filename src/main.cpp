@@ -10,6 +10,7 @@
 #include <mmsystem.h>
 #include <d3d11.h>
 #include <shellapi.h>
+#include <commdlg.h>
 #include <tlhelp32.h>
 #include <dwmapi.h>
 #include <map>
@@ -68,9 +69,20 @@ struct MacroCfg {
     bool  blockTrigger = false;   // le jeu ne reçoit pas la touche déclencheur
     int   pressMs = 0;            // durée d'appui, 0 = auto
     char  apps[1024] = "";        // programmes où la macro marche ("spotify.exe;code.exe"), vide = partout
+    // Séquence : étapes envoyées après « output », une par répétition (output, seq[0], seq[1]..., puis on recommence)
+    static const int MAX_SEQ = 7;
+    Bind  seq[MAX_SEQ];
+    int   seqLen = 0;
 
+    int steps() const { return 1 + seqLen; }
+    const Bind& step(int i) const { return i <= 0 || i > seqLen ? output : seq[i - 1]; }
+    bool sameSeq(const MacroCfg& o) const {
+        if (seqLen != o.seqLen) return false;
+        for (int i = 0; i < seqLen; i++) if (seq[i] != o.seq[i] || seq[i].scan != o.seq[i].scan) return false;
+        return true;
+    }
     bool sameBehavior(const MacroCfg& o) const {
-        return enabled == o.enabled && trigger == o.trigger && output == o.output && mode == o.mode &&
+        return enabled == o.enabled && trigger == o.trigger && output == o.output && mode == o.mode && sameSeq(o) &&
                rate == o.rate && limitDuration == o.limitDuration && durationMs == o.durationMs &&
                limitCount == o.limitCount && maxCount == o.maxCount && blockTrigger == o.blockTrigger &&
                pressMs == o.pressMs && strcmp(apps, o.apps) == 0;
@@ -366,12 +378,15 @@ static const std::string& CurrentFgExe() {
 //  Moteur (un thread, timing haute précision)
 // ============================================================================
 static int64_t g_qpf = 1;
+static std::atomic<int> g_wakeMarginUs{ 0 };   // marge de réveil mesurée (µs), affichée dans les réglages
 static inline int64_t Qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 
 struct Slot {
     bool     active = false;
     bool     keyDown = false;
     MacroCfg cfg;
+    int      stepIdx = 0;     // étape de la séquence à envoyer
+    Bind     held;            // ce qui est enfoncé en ce moment (relâché à l'arrêt)
     int64_t  start = 0, hitStart = 0, next = 0, period = 1, downTicks = 0, durTicks = 0;
     int64_t  firstHit = 0, lastHit = 0;
     uint32_t count = 0;
@@ -381,15 +396,16 @@ static Slot S[MAX_MACROS];
 static void StopSlot(int i) {
     Slot& s = S[i];
     if (!s.active) return;
-    if (s.keyDown) { SendBind(s.cfg.output, false); s.keyDown = false; }
+    if (s.keyDown) { SendBind(s.held, false); s.keyDown = false; }
     s.active = false;
     g_slotActive[i] = false;
 }
 
 static void StartSlot(int i, const MacroCfg& c) {
     Slot& s = S[i];
-    if (s.active && s.keyDown) SendBind(s.cfg.output, false);
+    if (s.active && s.keyDown) SendBind(s.held, false);
     s.cfg = c;
+    s.stepIdx = 0;
     float rate = c.rate < 0.1f ? 0.1f : (c.rate > 1000.f ? 1000.f : c.rate);
     s.period = (int64_t)((double)g_qpf / rate);
     if (s.period < 1) s.period = 1;
@@ -431,26 +447,30 @@ static void StepSlot(int i, int64_t now) {
     if (s.durTicks > 0 && !s.keyDown && now - s.start >= s.durTicks) { StopSlot(i); return; }
     if (s.cfg.limitCount && !s.keyDown && (int)s.count >= s.cfg.maxCount) { StopSlot(i); return; }
 
-    if (s.cfg.output.kind == BK_WHEEL) {
-        SendWheel(s.cfg.output.code);
-        RecordHit(i, now);
+    auto nextHit = [&] {
+        s.stepIdx = (s.stepIdx + 1) % s.cfg.steps();          // séquence : étape suivante
         s.hitStart += s.period;
         if (now - s.hitStart > s.period * 2) s.hitStart = now; // rattrapage si on a pris du retard
         s.next = s.hitStart;
+    };
+    const Bind& cur = s.cfg.step(s.stepIdx);
+    if (!s.keyDown && cur.kind == BK_WHEEL) {               // un cran de molette ne se relâche pas
+        SendWheel(cur.code);
+        RecordHit(i, now);
+        nextHit();
         return;
     }
     if (!s.keyDown) {
-        SendBind(s.cfg.output, true);
+        SendBind(cur, true);
+        s.held = cur;
         s.keyDown = true;
         RecordHit(i, now);
         s.next = s.hitStart + s.downTicks;
         if (s.next < now) s.next = now;
     } else {
-        SendBind(s.cfg.output, false);
+        SendBind(s.held, false);
         s.keyDown = false;
-        s.hitStart += s.period;
-        if (now - s.hitStart > s.period * 2) s.hitStart = now;
-        s.next = s.hitStart;
+        nextHit();
     }
 }
 
@@ -499,8 +519,30 @@ static void EngineThread() {
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     bool hiRes = timer != nullptr;
     if (!timer) timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
-    const int64_t spinThreshold = hiRes ? g_qpf / 1000 : g_qpf * 2 / 1000;   // 1 ms (ou 2 ms)
-    const int64_t wakeMargin    = hiRes ? g_qpf * 6 / 10000 : g_qpf * 15 / 10000;
+    int64_t spinThreshold = hiRes ? g_qpf / 1000 : g_qpf * 2 / 1000;   // 1 ms (ou 2 ms)
+    int64_t wakeMargin    = hiRes ? g_qpf * 6 / 10000 : g_qpf * 15 / 10000;
+    if (hiRes) {
+        // Calibrage : de combien le minuteur se réveille en retard sur CE PC ? Plus il est précis, moins on
+        // tourne à vide avant chaque envoi (avant : 1 ms d'attente active par envoi, ~30 % d'un cœur à 150/s).
+        // Le moteur reste ponctuel : on se réveille avant l'échéance avec la marge mesurée, puis attente active.
+        int64_t lateMax[16];
+        for (int k = 0; k < 16; k++) {
+            LARGE_INTEGER due; due.QuadPart = -5000;            // 0,5 ms
+            int64_t t0 = Qpc();
+            SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            WaitForSingleObject(timer, 20);
+            lateMax[k] = Qpc() - t0 - g_qpf / 2000;
+        }
+        std::sort(lateMax, lateMax + 16);
+        int64_t late = lateMax[14];                             // presque le pire (on ignore un seul raté)
+        if (late < 0) late = 0;
+        wakeMargin = late + g_qpf / 10000;                      // + 0,1 ms de sécurité
+        if (wakeMargin < g_qpf / 5000) wakeMargin = g_qpf / 5000;               // au moins 0,2 ms
+        if (wakeMargin > g_qpf * 6 / 10000) wakeMargin = g_qpf * 6 / 10000;     // au plus l'ancienne valeur
+        spinThreshold = wakeMargin + g_qpf / 5000;                              // dormir seulement si ça vaut le coup
+        if (spinThreshold > g_qpf / 1000) spinThreshold = g_qpf / 1000;
+        g_wakeMarginUs = (int)(wakeMargin * 1000000 / g_qpf);
+    }
     HANDLE waits[2] = { g_qEvent, timer };
     std::vector<Cmd> local;
 
@@ -689,11 +731,30 @@ static std::wstring ConfigPath() {
     return path;
 }
 
-static void SaveConfig(const Config& c) {
-    std::wstring path = ConfigPath();
+static std::string SeqText(const MacroCfg& m) {
+    std::string s;
+    for (int i = 0; i < m.seqLen; i++) {
+        char b[48]; snprintf(b, sizeof b, "%s%d:%d:%d", i ? ";" : "", m.seq[i].kind, m.seq[i].code, m.seq[i].scan);
+        s += b;
+    }
+    return s;
+}
+static void ParseSeq(MacroCfg& m, const char* v) {
+    m.seqLen = 0;
+    for (const char* p = v; *p && m.seqLen < MacroCfg::MAX_SEQ;) {
+        int a = 0, b = 0, sc = 0;
+        if (sscanf(p, "%d:%d:%d", &a, &b, &sc) >= 2 && a > BK_NONE && a <= BK_WHEEL) m.seq[m.seqLen++] = Bind{ a, b, sc };
+        const char* e = strchr(p, ';');
+        if (!e) break;
+        p = e + 1;
+    }
+}
+
+// Écrit les réglages dans un fichier (macros.ini, ou un export choisi par l'utilisateur)
+static bool SaveConfigTo(const Config& c, const std::wstring& path) {
     std::wstring tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
-    if (!f) return;
+    if (!f) return false;
     fprintf(f, "# Camra Software\nversion=2\nmaster=%d:%d:%d\nmasterOn=%d\nsendMode=%d\ncloseToTray=%d\ntrayHintShown=%d\n",
             c.masterKey.kind, c.masterKey.code, c.masterKey.scan, c.masterOn, c.sendMode, c.closeToTray, c.trayHintShown);
     for (auto& m : c.macros) {
@@ -703,20 +764,35 @@ static void SaveConfig(const Config& c) {
                    "limitDuration=%d\ndurationMs=%d\nlimitCount=%d\nmaxCount=%d\nblock=%d\npressMs=%d\napps=%s\n",
                 name.c_str(), m.enabled, m.trigger.kind, m.trigger.code, m.trigger.scan, m.output.kind, m.output.code, m.output.scan, m.mode,
                 m.rate, m.limitDuration, m.durationMs, m.limitCount, m.maxCount, m.blockTrigger, m.pressMs, m.apps);
+        if (m.seqLen) fprintf(f, "seq=%s\n", SeqText(m).c_str());
     }
+    bool ok = !ferror(f);
     fclose(f);
-    MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+static void SaveConfig(const Config& c) { SaveConfigTo(c, ConfigPath()); }
+
+// Lit une ligne entière, quelle que soit sa longueur (avant : 512 caractères, la liste des programmes était coupée)
+static bool ReadLine(FILE* f, std::string& out) {
+    out.clear();
+    char buf[512];
+    while (fgets(buf, sizeof buf, f)) {
+        out += buf;
+        if (!out.empty() && out.back() == '\n') break;
+    }
+    if (out.empty()) return false;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return true;
 }
 
-static bool LoadConfig(Config& c) {
-    FILE* f = _wfopen(ConfigPath().c_str(), L"rb");
+static bool LoadConfigFrom(Config& c, const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
     if (!f) return false;
     c.macros.clear();
-    char line[512];
+    std::string lineStr;
     MacroCfg* cur = nullptr;
-    while (fgets(line, sizeof line, f)) {
-        size_t L = strlen(line);
-        while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
+    while (ReadLine(f, lineStr)) {
+        char* line = &lineStr[0];
         if (!strcmp(line, "[macro]")) {
             if (c.macros.size() >= (size_t)MAX_MACROS) { cur = nullptr; continue; }
             c.macros.emplace_back(); cur = &c.macros.back(); continue;
@@ -744,9 +820,24 @@ static bool LoadConfig(Config& c) {
         else if (!strcmp(k, "block")) cur->blockTrigger = atoi(v) != 0;
         else if (!strcmp(k, "pressMs")) cur->pressMs = atoi(v);
         else if (!strcmp(k, "apps")) { strncpy(cur->apps, v, sizeof cur->apps - 1); cur->apps[sizeof cur->apps - 1] = 0; }
+        else if (!strcmp(k, "seq")) ParseSeq(*cur, v);
     }
     fclose(f);
     return true;
+}
+static bool LoadConfig(Config& c) { return LoadConfigFrom(c, ConfigPath()); }
+
+// Ajoute à c les macros d'un fichier exporté (jusqu'à MAX_MACROS) ; renvoie le nombre ajouté, -1 si illisible
+static int ImportMacros(Config& c, const std::wstring& path) {
+    Config in;
+    if (!LoadConfigFrom(in, path)) return -1;
+    int n = 0;
+    for (auto& m : in.macros) {
+        if ((int)c.macros.size() >= MAX_MACROS) break;
+        c.macros.push_back(m);
+        n++;
+    }
+    return n;
 }
 
 // ============================================================================
@@ -960,6 +1051,36 @@ static void SectionTitle(const char* t) { mac::Section(t); }
 
 static bool ColoredButton(const char* label, ImVec4 col, ImVec2 size = ImVec2(0, 0)) { return mac::Pill(label, col, size); }
 
+// ---------- Export / import des macros ----------
+static std::string g_ioMsg;
+static bool g_ioErr = false;
+static const wchar_t* MACRO_FILTER = L"Macros Camra Software (*.cfmacros)\0*.cfmacros\0Tous les fichiers\0*.*\0";
+
+static void ExportMacros() {
+    wchar_t file[MAX_PATH] = L"Mes macros.cfmacros";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = MACRO_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH; of.lpstrDefExt = L"cfmacros";
+    of.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetSaveFileNameW(&of)) return;
+    bool ok = SaveConfigTo(g_edit, file);
+    g_ioErr = !ok;
+    g_ioMsg = ok ? std::to_string(g_edit.macros.size()) + " macro(s) exportée(s) : " + W2U(file) : "Impossible d'écrire ce fichier.";
+}
+
+static void ImportMacrosDialog() {
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = MACRO_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&of)) return;
+    size_t before = g_edit.macros.size();
+    int n = ImportMacros(g_edit, file);
+    g_ioErr = n <= 0;
+    if (n < 0) g_ioMsg = "Fichier illisible.";
+    else if (n == 0) g_ioMsg = before >= (size_t)MAX_MACROS ? "Déjà 64 macros : supprime-en avant d'importer." : "Aucune macro dans ce fichier.";
+    else { g_ioMsg = std::to_string(n) + " macro(s) ajoutée(s) à ta liste."; g_sel = (int)before; }
+}
+
 // Fenêtre des réglages
 static void DrawSettings() {
     const float S_ = g_scale;
@@ -980,6 +1101,14 @@ static void DrawSettings() {
     ImGui::RadioButton("Scancode seul (à essayer si un jeu ne réagit pas en standard)", &g_edit.sendMode, 1);
     ImGui::Dummy(ImVec2(0, 4 * S_));
 
+    SectionTitle("MES MACROS");
+    if (ImGui::Button("Exporter mes macros...")) ExportMacros();
+    ImGui::SameLine();
+    if (ImGui::Button("Importer des macros...")) ImportMacrosDialog();
+    if (!g_ioMsg.empty()) ImGui::TextColored(g_ioErr ? C_RED : C_GREEN, "%s", g_ioMsg.c_str());
+    else ImGui::TextColored(C_MUTED, "Pour garder une copie, passer tes macros sur un autre PC ou les partager.\nL'import ajoute les macros à ta liste (rien n'est remplacé).");
+    ImGui::Dummy(ImVec2(0, 4 * S_));
+
     SectionTitle("ZONE DE TEST");
     ImGui::TextColored(C_MUTED, "Clique dans la zone, puis utilise ton déclencheur : ce que la macro envoie s'écrit ici.");
     static char testBuf[8192];
@@ -989,8 +1118,10 @@ static void DrawSettings() {
     ImGui::TextColored(C_MUTED, "%d caractères reçus", (int)strlen(testBuf));
     if (strlen(testBuf) > sizeof testBuf - 64) testBuf[0] = 0;
 
+    if (g_wakeMarginUs.load() > 0)
+        ImGui::TextColored(C_MUTED, "Minuteur de ce PC : réveil précis à %d µs près.", g_wakeMarginUs.load());
     ImGui::Separator();
-    if (ColoredButton("Fermer", C_ACCENT, ImVec2(130 * S_, 34 * S_))) ImGui::CloseCurrentPopup();
+    if (ColoredButton("Fermer", C_ACCENT, ImVec2(130 * S_, 34 * S_))) { g_ioMsg.clear(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
 }
 
@@ -1189,7 +1320,9 @@ static void DrawAppsPopup(MacroCfg& m) {
 
 static std::string Summary(const MacroCfg& m) {
     char buf[200];
-    snprintf(buf, sizeof buf, "%s  >  %s  -  %g/s", BindName(m.trigger).c_str(), BindName(m.output).c_str(), m.rate);
+    std::string out = BindName(m.output);
+    for (int k = 0; k < m.seqLen; k++) out += ", " + BindName(m.seq[k]);
+    snprintf(buf, sizeof buf, "%s  >  %s  -  %g/s", BindName(m.trigger).c_str(), out.c_str(), m.rate);
     std::string r = buf;
     auto apps = AppsList(m.apps);
     if (apps.size() == 1) r += "  -  " + AppLabel(apps[0]);
@@ -1426,6 +1559,39 @@ static void DrawUI() {
         float pickW = ImGui::CalcTextSize("Souris / molette").x + ImGui::GetStyle().FramePadding.x * 2 + 8 * S_;
         BindButton("out", m.output, 2, full - pickW, true);
         MousePickerPopup("pickOut", m.output);
+        {
+            // Séquence : étapes suivantes, envoyées une par répétition (1, 2, 3, 1, 2, 3...)
+            int removeStep = -1;
+            const float numW = 70 * S_, delW = 44 * S_;
+            for (int k = 0; k < m.seqLen; k++) {
+                ImGui::PushID(100 + k);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(C_MUTED, "puis %d.", k + 2);
+                ImGui::SameLine(numW);
+                BindButton("seqb", m.seq[k], 10 + k, full - numW - pickW - delW - ImGui::GetStyle().ItemSpacing.x * 2, true);
+                MousePickerPopup("pickSeq", m.seq[k]);
+                ImGui::SameLine();
+                if (ImGui::Button("×", ImVec2(delW, 38 * S_))) removeStep = k;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Retirer cette étape");
+                ImGui::PopID();
+            }
+            // Étape retirée, ou vidée avec Échap (hors saisie en cours)
+            for (int k = m.seqLen - 1; k >= 0; k--) {
+                if (k != removeStep && (m.seq[k].valid() || g_captureTarget.load() == 10 + k)) continue;
+                for (int j = k; j < m.seqLen - 1; j++) m.seq[j] = m.seq[j + 1];
+                m.seq[--m.seqLen] = Bind{};
+            }
+            if (m.seqLen < MacroCfg::MAX_SEQ) {
+                if (ImGui::Button("+  Ajouter une étape (séquence)")) {
+                    m.seq[m.seqLen++] = Bind{};
+                    g_captureDone = false;
+                    g_captureTarget = 10 + m.seqLen - 1;          // saisie directe de la nouvelle étape
+                    PostThreadMessageW(g_hookTid, WM_APP_REEVAL, 0, 0);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ex. : touche d'édition, clic, touche d'édition.\nChaque répétition envoie l'étape suivante, puis la séquence recommence.");
+            }
+            if (m.seqLen) ImGui::TextColored(C_MUTED, "Séquence de %d étapes : chaque répétition envoie la suivante. La cadence compte chaque étape.", m.steps());
+        }
         ImGui::Dummy(ImVec2(0, 2 * S_));
 
         // Cadence

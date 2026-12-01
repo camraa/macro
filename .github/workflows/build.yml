@@ -1,0 +1,38 @@
+name: build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # Compilation Windows (MinGW-w64) depuis Linux + installateur
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: sudo apt-get update -q && sudo apt-get install -y -q g++-mingw-w64-x86-64-posix nsis
+      - name: Compilation, tests, installateur
+        run: NO_WINE=1 ./build.sh all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camra-software
+          path: |
+            out/Camra Software.exe
+            out/Camra Software Setup.exe
+            out/engine_test.exe
+  # Tests du moteur sur un vrai Windows (cadence, modes, séquences, filtre, export / import, sauvegarde)
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: camra-software
+      - name: Tests du moteur
+        shell: pwsh
+        run: |
+          $p = Start-Process .\engine_test.exe -NoNewWindow -PassThru -RedirectStandardOutput out.txt
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "tests bloqués" }
+          Get-Content out.txt -Encoding UTF8
+          if ($p.ExitCode -ne 0) { throw "$($p.ExitCode) échec(s)" }
