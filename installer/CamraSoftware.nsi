@@ -6,7 +6,7 @@ ManifestDPIAware true
 !define APPNAME   "Camra Software"
 !define APPKEY    "CamraSoftware"
 !define EXENAME   "Camra Software.exe"
-!define VERSION   "1.1.0"
+!define VERSION   "1.2.0"
 !define PUBLISHER "Camra"
 !define WEBSITE   "https://camra.fr"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPKEY}"

@@ -32,7 +32,8 @@
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
-#include "macui.h"
+#include "macui.h"          // third_party/camra-ui (code commun)
+#include "camra_update.h"   // prévient des nouvelles versions
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -106,6 +107,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     TrayAdd();
     if (!silent || !g_trayAdded) { ShowWindow(g_hwnd, SW_SHOWDEFAULT); UpdateWindow(g_hwnd); }
+    camra::Updates().Start("camraa/macro");   // nouvelle version ? (après 15 s, puis toutes les 6 h)
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -183,6 +185,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_edit.masterOn = g_masterOn.load();
     SaveConfig(g_edit);
     TrayRemove();
+    camra::Updates().Stop();
 
     g_quit = true;
     SetEvent(g_qEvent);
