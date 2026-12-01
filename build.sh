@@ -11,7 +11,7 @@ IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 FLAGS="-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc"
-LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion"
+LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32"
 
 # Dear ImGui, version figée
 if [ ! -f third_party/imgui/imgui.h ]; then
@@ -35,7 +35,8 @@ echo "== OK : out/Camra Software.exe"
 if [ "$1" = "test" ] || [ "$1" = "all" ]; then
   echo "== Tests du moteur (sous Wine si disponible)"
   $CXX $FLAGS test/engine_test.cpp obj/imgui*.o -o out/engine_test.exe -static $LIBS
-  if command -v wine64 >/dev/null 2>&1; then wine64 out/engine_test.exe; else echo "(wine64 absent : lance out/engine_test.exe sous Windows)"; fi
+  WINE=$(command -v wine64 || command -v wine || true)
+  if [ -n "$WINE" ] && [ -z "$NO_WINE" ]; then "$WINE" out/engine_test.exe; else echo "(Wine absent : lance out/engine_test.exe sous Windows)"; fi
 fi
 if [ "$1" = "installer" ] || [ "$1" = "all" ]; then
   makensis -V2 -INPUTCHARSET UTF8 installer/CamraSoftware.nsi

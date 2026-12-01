@@ -32,7 +32,7 @@ set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
 :havegit
 set FLAGS=-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc
 set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
-set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion
+set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32
 
 if not exist third_party\imgui\imgui.h (
   echo == Telechargement de Dear ImGui

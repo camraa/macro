@@ -130,6 +130,48 @@ int main() {
       check("aucun programme choisi : marche partout", !g_log.empty() && EndsUp());
       g_fakeFg = nullptr; }
 
+    // 10) Séquence : A, B, C, A, B, C (une étape par répétition)
+    { MacroCfg m; m.trigger = { BK_KEY, 'Q' }; m.output = { BK_KEY, 'A' }; m.seq[0] = { BK_KEY, 'B' }; m.seq[1] = { BK_KEY, 'C' }; m.seqLen = 2;
+      m.mode = MODE_BURST; m.rate = 100; m.limitCount = true; m.maxCount = 6; SetCfg(m); g_log.clear();
+      HandleInput(m.trigger, EV_DOWN); HandleInput(m.trigger, EV_UP); Sleep(300);
+      std::string order; for (auto& e : g_log) if (e.type == INPUT_KEYBOARD && !(e.flags & KEYEVENTF_KEYUP)) order += (char)e.vk;
+      printf("   séquence envoyée : %s\n", order.c_str());
+      check("séquence A, B, C jouée dans l'ordre (ABCABC)", order == "ABCABC");
+      check("séquence : chaque touche relâchée", EndsUp()); }
+
+    // 11) Séquence avec un cran de molette : clic, molette, clic, molette
+    { MacroCfg m; m.trigger = { BK_KEY, 'W' }; m.output = { BK_MOUSE, MSB_LEFT }; m.seq[0] = { BK_WHEEL, WD_DOWN }; m.seqLen = 1;
+      m.mode = MODE_BURST; m.rate = 100; m.limitCount = true; m.maxCount = 4; SetCfg(m); g_log.clear();
+      HandleInput(m.trigger, EV_DOWN); HandleInput(m.trigger, EV_UP); Sleep(200);
+      std::string order; for (auto& e : g_log) { if (e.flags & MOUSEEVENTF_LEFTDOWN) order += 'C'; if (e.flags & MOUSEEVENTF_WHEEL) order += 'M'; }
+      check("séquence clic + molette (CMCM), bouton relâché", order == "CMCM" && EndsUp()); }
+
+    // 12) Minuteur calibré au démarrage du moteur
+    if (g_wakeMarginUs.load() > 0) {
+        printf("   marge de réveil mesurée : %d µs\n", g_wakeMarginUs.load());
+        check("calibrage du minuteur : marge entre 0,2 et 0,6 ms", g_wakeMarginUs.load() >= 200 && g_wakeMarginUs.load() <= 600);
+    } else printf("   (minuteur haute résolution absent : pas de calibrage)\n");
+
+    // 13) Export / import des macros + longue liste de programmes + séquence (sauvegarde)
+    { Config c; MacroCfg m; strcpy(m.name, "Édition rapide"); m.trigger = { BK_MOUSE, MSB_X1 }; m.output = { BK_KEY, 'G', 0x22 };
+      m.seq[0] = { BK_MOUSE, MSB_LEFT }; m.seq[1] = { BK_KEY, 'G', 0x22 }; m.seqLen = 2;
+      std::string apps; for (int k = 0; k < 60; k++) apps += (k ? ";" : "") + std::string("programme") + std::to_string(k) + ".exe";
+      strncpy(m.apps, apps.c_str(), sizeof m.apps - 1);
+      c.macros.push_back(m); c.macros.push_back(m); strcpy(c.macros[1].name, "Deuxième");
+      wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); std::wstring path = std::wstring(tmp) + L"camra_export_test.cfmacros";
+      check("export : fichier écrit", SaveConfigTo(c, path));
+      Config r; bool loaded = LoadConfigFrom(r, path);
+      printf("   liste de programmes : %zu caractères\n", strlen(m.apps));
+      check("export puis rechargement identiques (séquence + longue liste de programmes, > 512 caractères)",
+            loaded && r == c && strlen(r.macros[0].apps) > 600);
+      Config dst; dst.macros.push_back(MacroCfg{});
+      int n = ImportMacros(dst, path);
+      check("import : 2 macros ajoutées après celle déjà là", n == 2 && dst.macros.size() == 3 && dst.macros[1] == c.macros[0] && dst.macros[2] == c.macros[1]);
+      Config full; for (int k = 0; k < MAX_MACROS - 1; k++) full.macros.push_back(MacroCfg{});
+      check("import : jamais plus de 64 macros", ImportMacros(full, path) == 1 && (int)full.macros.size() == MAX_MACROS);
+      check("import : fichier introuvable refusé", ImportMacros(dst, path + L".absent") == -1);
+      DeleteFileW(path.c_str()); }
+
     // 7) Sauvegarde / rechargement
     { Config c; c.masterOn = false; c.sendMode = 1; c.closeToTray = false; c.trayHintShown = true; MacroCfg m; strcpy(m.name, "Test éàù"); m.trigger = { BK_MOUSE, MSB_X2 }; m.output = { BK_WHEEL, WD_LEFT }; m.rate = 333.5f; m.mode = MODE_BURST; m.limitCount = true; m.maxCount = 42; m.output = { BK_KEY, 'A', 0x10 }; strcpy(m.apps, "fortniteclient-win64-shipping.exe;code.exe"); c.macros.push_back(m); c.masterKey = { BK_KEY, VK_F9, 0x43 };
       SaveConfig(c); Config r; LoadConfig(r);
