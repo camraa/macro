@@ -33,7 +33,7 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include "macui.h"          // third_party/camra-ui (code commun)
-#include "camra_update.h"   // prévient des nouvelles versions
+#include "camra_update_ui.h"   // mises à jour : bouton Installer / Redémarrer
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -200,5 +200,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     DestroyWindow(g_hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     if (mtx) CloseHandle(mtx);
+    camra::Updates().FinishAtExit();   // mise à jour prête : relance la nouvelle version
     return 0;
 }

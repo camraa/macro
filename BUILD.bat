@@ -11,7 +11,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 rem code commun (camraa/camra-ui)
-set CAMRA_UI_REV=307e7c29b91c48412bdb69d30a2f2c347c68be92
+set CAMRA_UI_REV=b949327eca42649ec60c147a1c2f6c933d2ff566
 rem ---- compilateur g++ (MinGW-w64) : installe automatiquement s'il manque
 where g++ >nul 2>nul && goto :havegcc
 call :findgcc
@@ -34,7 +34,7 @@ set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
 :havegit
 set FLAGS=-O2 -std=c++17 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Ithird_party/camra-ui -Isrc
 set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
-set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32 -lwinhttp
+set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lversion -lcomdlg32 -lwinhttp -lbcrypt
 
 if not exist third_party\imgui\imgui.h (
   echo == Telechargement de Dear ImGui

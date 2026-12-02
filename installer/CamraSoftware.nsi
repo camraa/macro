@@ -6,7 +6,7 @@ ManifestDPIAware true
 !define APPNAME   "Camra Software"
 !define APPKEY    "CamraSoftware"
 !define EXENAME   "Camra Software.exe"
-!define VERSION   "1.2.0"
+!define VERSION   "1.3.0"
 !define PUBLISHER "Camra"
 !define WEBSITE   "https://camra.fr"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPKEY}"
@@ -53,6 +53,12 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${PUBLISHER}"
 
 Function LaunchApp
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXENAME}"'
+FunctionEnd
+
+; Mise à jour lancée depuis l'app (installation silencieuse /S) : on relance l'app à la fin
+Function .onInstSuccess
+  IfSilent 0 +2
+  Call LaunchApp
 FunctionEnd
 
 Function .onInit
