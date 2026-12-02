@@ -367,10 +367,9 @@ static void DrawUI() {
     }
     ImGui::EndChild();
     float bw = ImGui::GetContentRegionAvail().x;
-    if (update) {
-        std::string label = "Version " + camra::Updates().Latest() + " disponible";
-        if (mac::Pill(label.c_str(), ImVec4(0.188f, 0.820f, 0.345f, 1.0f), ImVec2(bw, btnH))) camra::Updates().OpenPage();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ouvrir la page de téléchargement (tu as la %s)", camra::Updates().Current().c_str());
+    if (update) {   // nouvelle version publiée : Installer -> Téléchargement -> Redémarrer
+        camra::UpdateButton(bw, btnH, C_ACCENT, "Camra-Software.exe", "Camra-Software-Setup.exe",
+                            [] { g_quitRequested = true; DestroyWindow(g_hwnd); });
         ImGui::Dummy(ImVec2(0, 2 * S_));
     }
     if (ColoredButton("+  Nouvelle macro", C_ACCENT, ImVec2(bw, btnH))) NewMacro();
